@@ -1,0 +1,10 @@
+[Unit]
+Description=8BitDo Ultimate 3: L4/R4/PL/PR as paddles of a virtual gamepad
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/8bitdo-u3
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

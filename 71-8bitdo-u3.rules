@@ -1,0 +1,4 @@
+# Raw USB access to the 8BitDo Ultimate 3 for Xbox for the logged-in user
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2dc8", ATTR{idProduct}=="2072|2073", MODE="0660", TAG+="uaccess"
+# Virtual gamepads (Steam installs the same kind of rule)
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
