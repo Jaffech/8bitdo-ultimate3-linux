@@ -13,6 +13,9 @@ reports enabled and passes everything on as a virtual gamepad with four paddles:
   Share -> KEY_RECORD
 Rumble is forwarded to the controller. On exit xpad gets the controller back.
 
+The battery level from the controller's status messages is written to
+$XDG_RUNTIME_DIR/8bitdo-u3-battery.json, for tray icons and status bars.
+
 By default the virtual gamepad identifies itself as an Xbox Elite Series 2, which
 Steam knows to have four paddles; --native keeps the 8BitDo USB IDs.
 
@@ -21,6 +24,7 @@ to /dev/uinput.
 """
 import argparse
 import glob
+import json
 import os
 import select
 import signal
@@ -37,12 +41,15 @@ VENDOR = 0x2DC8
 PRODUCTS = (0x2073, 0x2072)
 ELITE_ID = (0x045E, 0x0B00, 0x0511)
 
-CMD_ACK, CMD_GUIDE, CMD_RUMBLE = 0x01, 0x07, 0x09
+CMD_ACK, CMD_STATUS, CMD_GUIDE, CMD_RUMBLE = 0x01, 0x03, 0x07, 0x09
 CMD_VENDOR_IN, CMD_VENDOR_OUT, CMD_INPUT = 0x12, 0x13, 0x20
 OP_REPORT_ENABLE, OP_HEARTBEAT = 0x07, 0x55
 HEARTBEAT_SECONDS = 0.4
 REPLY_TIMEOUT = 3.0
 KERNEL_INIT_SECONDS = 1.0
+
+BATTERY_FILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
+                            "8bitdo-u3-battery.json")
 
 KEY_REPORT = b"\x04\x00\x03"
 PADDLES = {
@@ -69,6 +76,23 @@ CAPABILITIES = {
 
 def log(text):
     print(text, flush=True)
+
+
+def write_battery(status):
+    """Status byte: bits 0-1 level (low..full), bits 2-3 battery type (0 = none)."""
+    try:
+        with open(BATTERY_FILE + ".tmp", "w") as f:
+            json.dump({"level": status & 0x03, "type": status >> 2 & 0x03}, f)
+        os.replace(BATTERY_FILE + ".tmp", BATTERY_FILE)
+    except OSError as err:
+        log(f"cannot write {BATTERY_FILE}: {err}")
+
+
+def remove_battery():
+    try:
+        os.remove(BATTERY_FILE)
+    except FileNotFoundError:
+        pass
 
 
 class Gamepad:
@@ -164,6 +188,7 @@ class Session:
         self.send_lock = threading.Lock()
         self.error = None
         self.last_reply = None
+        self.battery = None
         self.stopping = False
         self.wake_r, self.wake_w = os.pipe()
 
@@ -193,6 +218,11 @@ class Session:
                 self.dev.write(self.ep_out, ack, 500)
         if kind == CMD_VENDOR_IN:
             self.last_reply = time.monotonic()
+        if kind == CMD_STATUS and length >= 4 and len(data) >= 8:
+            if data[4] != self.battery:
+                self.battery = data[4]
+                log(f"status: {data[4:4 + length].hex(' ')}")
+                write_battery(self.battery)
         self.pad.handle_message(kind, data[4:4 + length])
 
     def read_loop(self):
@@ -257,6 +287,7 @@ class Session:
                 reader.join(2)
             if self.pad:
                 self.pad.close()
+            remove_battery()
             try:
                 usb.util.release_interface(dev, 0)
                 dev.attach_kernel_driver(0)
